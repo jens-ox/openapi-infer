@@ -68,7 +68,7 @@ jobs:
       - name: Publish the tested tarball with OIDC
         env:
           NPM_TAG: ${{ needs.version.outputs.npm-tag }}
-        run: npm publish artifact/package.tgz --access public --tag "$NPM_TAG" --ignore-scripts
+        run: npm publish ./artifact/package.tgz --access public --tag "$NPM_TAG" --ignore-scripts
 
   github-release:
     name: Create GitHub release
