@@ -1,7 +1,7 @@
 {
   "name": "openapi-infer",
   "description": "OpenAPI clients with inferred models and tag namespaces",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
