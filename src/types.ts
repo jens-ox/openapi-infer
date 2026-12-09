@@ -1,4 +1,4 @@
-import type { AxiosInstance, AxiosRequestConfig, AxiosResponse, RawAxiosRequestHeaders } from 'axios'
+import type { ApiResponse, RequestConfig } from './http.js'
 import type { InferSchema } from './inference.js'
 import type { StreamOptions, StreamResult } from './stream.js'
 
@@ -122,11 +122,8 @@ type RequestOptions<O extends Operation, S> = Simplify<
   ParameterGroup<O, S, 'path', 'path'> &
     ParameterGroup<O, S, 'query', 'query'> &
     ParameterGroup<O, S, 'header', 'headers'> &
-    BodyOptions<O, S> & {
-      signal?: AbortSignal
-      headers?: RawAxiosRequestHeaders
-      credentials?: Request['credentials']
-    } & Omit<AxiosRequestConfig, 'url' | 'method' | 'data' | 'params' | 'headers' | 'signal'> &
+    BodyOptions<O, S> &
+    RequestConfig &
     (IsStream<O, S> extends true ? StreamOptions<StreamValue<O, S>> : Empty)
 >
 type Successes<O extends Operation, S, R = Read<O['operation'], 'responses'>> = ResolveReference<
@@ -157,7 +154,7 @@ type Result<O extends Operation, S, R extends ResponseStyle> =
   IsStream<O, S> extends true
     ? StreamResult<StreamValue<O, S>>
     : R extends 'response'
-      ? AxiosResponse<ResponseValue<Successes<O, S>, S>>
+      ? ApiResponse<ResponseValue<Successes<O, S>, S>>
       : ResponseValue<Successes<O, S>, S>
 type Endpoint<O extends Operation, S, R extends ResponseStyle, Options = RequestOptions<O, S>> = Empty extends Options
   ? (options?: Options) => Promise<Result<O, S, R>>
@@ -231,12 +228,10 @@ export type ApiClient<S extends OpenAPISpec, R extends ResponseStyle = 'data'> =
   readonly enums: Enums<S>
   /** Available in type queries such as `typeof client.types.Message`. */
   readonly types: Models<S>
-  readonly instance: AxiosInstance
-  setConfig(config: AxiosRequestConfig): void
-  getConfig(): AxiosRequestConfig
+  setConfig(config: RequestConfig): void
+  getConfig(): RequestConfig
 }
 
-export interface ClientOptions<R extends ResponseStyle = ResponseStyle>
-  extends Omit<AxiosRequestConfig, 'url' | 'method' | 'data'> {
+export interface ClientOptions<R extends ResponseStyle = ResponseStyle> extends RequestConfig {
   responseStyle?: R
 }

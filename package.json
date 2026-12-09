@@ -1,7 +1,7 @@
 {
   "name": "openapi-infer",
   "description": "OpenAPI clients with inferred models and tag namespaces",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -35,8 +35,7 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "arktype": "3.0.2",
-    "axios": "^1.18.1"
+    "arktype": "3.0.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.6",

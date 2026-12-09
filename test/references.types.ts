@@ -1,5 +1,4 @@
-import type { AxiosResponse } from 'axios'
-import { Client } from '../src/index.ts'
+import { type ApiResponse, Client } from '../src/index.ts'
 import type { StreamResult } from '../src/stream.ts'
 import spec from './references.openapi.ts'
 
@@ -21,9 +20,7 @@ export type EmptyResponse = Assert<Equal<Awaited<ReturnType<typeof client.api.op
 export type ReferencedStream = Assert<Equal<Awaited<ReturnType<typeof client.api.events>>, StreamResult<Message>>>
 
 const responses = new Client(spec, { responseStyle: 'response' })
-export type WrappedResponse = Assert<
-  Equal<Awaited<ReturnType<typeof responses.api.postMessage>>, AxiosResponse<Message>>
->
+export type WrappedResponse = Assert<Equal<Awaited<ReturnType<typeof responses.api.postMessage>>, ApiResponse<Message>>>
 export type WrappedStream = Assert<Equal<Awaited<ReturnType<typeof responses.api.events>>, StreamResult<Message>>>
 
 export async function referencedRequestTypes() {

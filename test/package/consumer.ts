@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { Client, type Model, type StreamResult } from 'openapi-infer'
+import { type ApiResponse, Client, HttpError, type Model, type RequestConfig, type StreamResult } from 'openapi-infer'
 import recursiveSpec from './recursive.openapi.js'
 import spec from './references.openapi.js'
 
@@ -10,12 +10,12 @@ const body = { text: 'hello' }
 const data = { id: 'message', ...body }
 const client = new Client(spec, {
   responseStyle: 'response',
-  adapter: async (config) => {
-    assert.equal(config.url, '/messages/a%2Fb')
-    assert.equal(config.method, 'post')
-    assert.deepEqual(JSON.parse(config.data as string), body)
-    assert.equal(config.headers.getContentType(), 'application/json')
-    return { data, status: 201, statusText: 'Created', headers: {}, config }
+  fetch: async (url, init) => {
+    assert.equal(url, '/messages/a%2Fb')
+    assert.equal(init?.method, 'POST')
+    assert.deepEqual(JSON.parse(init?.body as string), body)
+    assert.equal(new Headers(init?.headers).get('content-type'), 'application/json')
+    return Response.json(data, { status: 201, statusText: 'Created' })
   }
 })
 const response = await client.api.postMessage({ path: { id: 'a/b' }, body })
@@ -23,10 +23,20 @@ assert.equal(response.status, 201)
 assert.deepEqual(response.data, data)
 
 export type ResponseIsInferred = Assert<Equal<typeof response.data, { id: string; text: string }>>
+export type ResponseEnvelopeIsExported = Assert<Equal<typeof response, ApiResponse<typeof data>>>
 export type ModelsAreExported = Assert<Equal<Model<typeof spec, 'Message'>, typeof response.data>>
 export type StreamIsInferred = Assert<
   Equal<Awaited<ReturnType<typeof client.api.events>>, StreamResult<typeof response.data>>
 >
+
+const config: RequestConfig = { fetch: async () => Response.json({ detail: 'conflict' }, { status: 409 }) }
+client.setConfig(config)
+await assert.rejects(client.api.postMessage({ path: { id: 'id' }, body }), (error: unknown) => {
+  assert.ok(error instanceof HttpError)
+  assert.equal(error.response.status, 409)
+  assert.deepEqual(error.response.data, { detail: 'conflict' })
+  return true
+})
 
 const recursive = new Client(recursiveSpec)
 assert.deepEqual(recursive.enums.Color, { RED: 'r', GREEN: 'g' })

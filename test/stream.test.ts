@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Client } from '../src/index.ts'
+import { Client, HttpError } from '../src/index.ts'
 import { streamEvents } from '../src/stream.ts'
 import spec from './fixtures/example.openapi.ts'
 import referenceSpec from './references.openapi.ts'
@@ -55,7 +55,7 @@ describe('server-sent events', () => {
     let request: { url: unknown; init?: RequestInit } | undefined
     const client = new Client(spec, {
       baseURL: 'https://example.test/base/',
-      withCredentials: true,
+      credentials: 'include',
       headers: { 'x-client': 'jobs' }
     })
     const signal = new AbortController().signal
@@ -127,33 +127,74 @@ describe('server-sent events', () => {
     })
     expect(await collect(stream)).toEqual([])
     expect(errors).toHaveLength(3)
-    expect(String(errors[0])).toContain('HTTP 503')
+    expect(errors[0]).toBeInstanceOf(HttpError)
+    expect(errors[0]).toMatchObject({ response: { status: 503 } })
     expect(delays).toEqual([10, 15])
+  })
+
+  it('uses the client fetch and forwards native options on every reconnect', async () => {
+    const requests: RequestInit[] = []
+    const errors: unknown[] = []
+    const client = new Client(referenceSpec, {
+      baseURL: 'https://example.test/base',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: new Headers({ 'x-client': 'test' }),
+      fetch: async (url, init) => {
+        expect(url).toBe('https://example.test/base/events')
+        requests.push(init!)
+        return requests.length === 1
+          ? Response.json({ detail: 'unavailable' }, { status: 503 })
+          : eventResponse([bytes('data: {"id":"message","text":"hello"}\n\n')])
+      }
+    })
+    const { stream } = await client.api.events({
+      headers: { 'x-request': 'test' },
+      sseMaxRetryAttempts: 2,
+      sseSleepFn: async () => {},
+      onSseError: (error) => errors.push(error)
+    })
+    expect(await collect(stream)).toEqual([{ id: 'message', text: 'hello' }])
+    expect(errors[0]).toMatchObject({ response: { status: 503, data: { detail: 'unavailable' } } })
+    expect(requests).toHaveLength(2)
+    for (const request of requests) {
+      expect(request).toMatchObject({ method: 'GET', cache: 'no-store', credentials: 'include' })
+      expect([...new Headers(request.headers)]).toEqual([
+        ['accept', 'text/event-stream'],
+        ['x-client', 'test'],
+        ['x-request', 'test']
+      ])
+    }
   })
 
   it('cancels a pending read when aborted', async () => {
     const controller = new AbortController()
     let canceled = false
+    let onRead!: () => void
+    const reading = new Promise<void>((resolve) => {
+      onRead = resolve
+    })
     const { stream } = streamEvents({
       url: 'https://example.test/events',
       signal: controller.signal,
       fetch: () =>
         Promise.resolve(
           new Response(
-            new ReadableStream({
-              start(stream) {
-                stream.enqueue(bytes(': connected\n'))
+            new ReadableStream(
+              {
+                pull: onRead,
+                cancel() {
+                  canceled = true
+                }
               },
-              cancel() {
-                canceled = true
-              }
-            }),
+              { highWaterMark: 0 }
+            ),
             { headers: { 'content-type': 'text/event-stream' } }
           )
         )
     })
     const pending = stream.next()
-    await new Promise((resolve) => setTimeout(resolve, 0))
+    await reading
     controller.abort()
     expect(await pending).toEqual({ done: true, value: undefined })
     expect(canceled).toBe(true)

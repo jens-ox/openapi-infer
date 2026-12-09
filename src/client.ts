@@ -1,18 +1,17 @@
-import axios, { AxiosHeaders, type AxiosRequestConfig, type RawAxiosHeaders } from 'axios'
+import {
+  acceptsStatus,
+  apiResponse,
+  httpError,
+  mergeConfig,
+  type RequestConfig,
+  requestUrl,
+  responseData
+} from './http.js'
 import { type StreamOptions, streamEvents } from './stream.js'
 import type { ApiClient, ClientOptions, OpenAPISpec, ResponseStyle } from './types.js'
 
 const methods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'])
-const reserved = new Set([
-  'types',
-  'enums',
-  'instance',
-  'setConfig',
-  'getConfig',
-  'constructor',
-  '__proto__',
-  'prototype'
-])
+const reserved = new Set(['types', 'enums', 'setConfig', 'getConfig', 'constructor', '__proto__', 'prototype'])
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const enumName = (value: string | number) => {
   const name =
@@ -80,13 +79,11 @@ function scalar(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value)
   throw new TypeError('Parameter values must be strings, numbers, or booleans')
 }
-type RequestOptions = Omit<AxiosRequestConfig, 'url' | 'method' | 'data' | 'params' | 'signal'> &
+type RequestOptions = RequestConfig &
   StreamOptions & {
-    signal?: AbortSignal
     path?: Record<string, unknown>
     query?: Record<string, unknown>
     body?: unknown
-    credentials?: Request['credentials']
   }
 
 function parameters(
@@ -140,14 +137,18 @@ function queryString(query: Record<string, unknown>, params: Parameter[]): strin
   return result.size ? `?${result}` : ''
 }
 
-function requestBody(body: unknown, content: Record<string, unknown> | undefined, headers: AxiosHeaders): unknown {
+function requestBody(
+  body: unknown,
+  content: Record<string, unknown> | undefined,
+  headers: Headers
+): BodyInit | undefined {
   if (body === undefined) return undefined
   if (content?.['application/json']) {
-    headers.setContentType('application/json')
-    return body
+    headers.set('content-type', 'application/json')
+    return JSON.stringify(body)
   }
   if (content?.['application/x-www-form-urlencoded'] && record(body)) {
-    headers.setContentType('application/x-www-form-urlencoded')
+    headers.set('content-type', 'application/x-www-form-urlencoded')
     return queryString(body, []).slice(1)
   }
   if (content?.['multipart/form-data'] && record(body)) {
@@ -166,8 +167,7 @@ function requestBody(body: unknown, content: Record<string, unknown> | undefined
 
 class RuntimeClient {
   readonly enums: Record<string, unknown>
-  readonly instance
-  private config: AxiosRequestConfig
+  private config: RequestConfig
 
   get types(): never {
     throw new Error('client.types is available only in TypeScript type queries, such as typeof client.types.Message')
@@ -175,8 +175,7 @@ class RuntimeClient {
 
   constructor(spec: OpenAPISpec, options: ClientOptions = {}) {
     const { responseStyle = 'data', ...config } = options
-    this.config = config
-    this.instance = axios.create(config)
+    this.config = mergeConfig({}, config)
     this.enums = enums(spec)
     const namespaces: Record<string, Record<string, unknown>> = Object.create(null) as Record<
       string,
@@ -206,77 +205,66 @@ class RuntimeClient {
           record(response) && record(response.content) ? Object.keys(response.content) : []
         )
         const streaming = media.includes('text/event-stream')
-        const responseType = media.includes('application/json')
-          ? 'json'
-          : media.some((type) => type.startsWith('text/'))
-            ? 'text'
-            : media.length
-              ? 'blob'
-              : undefined
         const endpoint = async (options: RequestOptions = {}) => {
+          const {
+            path: _path,
+            query: _query,
+            body,
+            onSseError,
+            onSseEvent,
+            sseDefaultRetryDelay,
+            sseMaxRetryAttempts,
+            sseMaxRetryDelay,
+            sseSleepFn,
+            ...overrides
+          } = options
+          const {
+            baseURL,
+            fetch: fetcher = globalThis.fetch,
+            validateStatus,
+            headers,
+            ...init
+          } = mergeConfig(this.config, overrides)
           for (const parameter of params) {
-            const values =
-              parameter.in === 'path'
-                ? options.path
-                : parameter.in === 'query'
-                  ? options.query
-                  : parameter.in === 'header'
-                    ? options.headers
-                    : undefined
+            const values = parameter.in === 'path' ? options.path : parameter.in === 'query' ? options.query : undefined
             if (
               parameter.required &&
-              (values === undefined ||
-                !Object.keys(values).some(
-                  (key) =>
-                    (parameter.in === 'header'
-                      ? key.toLowerCase() === parameter.name.toLowerCase()
-                      : key === parameter.name) && values[key as keyof typeof values] !== undefined
-                ))
+              (parameter.in === 'header' ? !headers.has(parameter.name) : values?.[parameter.name] === undefined)
             )
               throw new Error(`Missing ${parameter.in} parameter: ${parameter.name}`)
           }
           if (request?.required && options.body === undefined) throw new Error(`Missing request body: ${operationId}`)
-          const url =
+          const route =
             path.replace(/\{([^}]+)\}/g, (_match, key: string) => {
               const value = options.path?.[key]
               if (value === undefined || value === null) throw new Error(`Missing path parameter: ${key}`)
               return encodeURIComponent(scalar(value))
             }) + queryString(options.query ?? {}, params)
-          const { path: _path, query: _query, body, credentials, ...rest } = options
-          const headers = AxiosHeaders.from(this.config.headers as RawAxiosHeaders | undefined).concat(
-            options.headers as RawAxiosHeaders | undefined
-          )
+          const url = requestUrl(baseURL, route)
           const data = requestBody(body, content, headers)
+          const requestInit = { ...init, method: method.toUpperCase(), headers, body: data }
           if (streaming) {
-            const streamHeaders = Object.fromEntries(
-              Object.entries(headers.toJSON()).filter(
-                (entry): entry is [string, string] => typeof entry[1] === 'string'
-              )
-            )
-            const streamBody =
-              content?.['application/json'] && data !== undefined
-                ? JSON.stringify(data)
-                : (data as NonNullable<Parameters<typeof globalThis.fetch>[1]>['body'])
             return streamEvents({
-              ...options,
-              url: this.instance.getUri({ url }),
-              method: method.toUpperCase(),
-              body: streamBody,
-              headers: streamHeaders,
-              credentials: credentials ?? (this.config.withCredentials ? 'include' : undefined)
+              ...requestInit,
+              url,
+              fetch: fetcher,
+              validateStatus,
+              onSseError,
+              onSseEvent,
+              sseDefaultRetryDelay,
+              sseMaxRetryAttempts,
+              sseMaxRetryDelay,
+              sseSleepFn
             })
           }
-          const response = await this.instance.request({
-            ...rest,
-            url,
-            method,
-            data,
-            headers,
-            responseType: options.responseType ?? responseType,
-            withCredentials: credentials === undefined ? this.config.withCredentials : credentials === 'include'
-          })
-          if (response.status === 204 || response.status === 205 || !media.length) response.data = undefined
-          return responseStyle === 'response' ? response : (response.data as unknown)
+          const response = await fetcher(url, requestInit)
+          if (!acceptsStatus(response, validateStatus))
+            throw await httpError(response, { url, method: requestInit.method })
+          const value = apiResponse(
+            response,
+            await responseData(response, response.ok ? media : undefined, requestInit.method)
+          )
+          return responseStyle === 'response' ? value : value.data
         }
         for (const group of groups) {
           if (reserved.has(group)) throw new Error(`Reserved API tag: ${group}`)
@@ -290,13 +278,12 @@ class RuntimeClient {
       Object.defineProperty(this, name, { value: Object.freeze(endpoints), enumerable: true })
   }
 
-  setConfig(config: AxiosRequestConfig): void {
-    this.config = axios.mergeConfig(this.config, config)
-    this.instance.defaults = axios.create(this.config).defaults
+  setConfig(config: RequestConfig): void {
+    this.config = mergeConfig(this.config, config)
   }
 
-  getConfig(): AxiosRequestConfig {
-    return axios.mergeConfig({}, this.config)
+  getConfig(): RequestConfig {
+    return mergeConfig({}, this.config)
   }
 }
 

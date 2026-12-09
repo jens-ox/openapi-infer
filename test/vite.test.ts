@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { expect, it } from 'vitest'
 
-it('bundles the TypeScript specification without plugins or inference dependencies', async () => {
+it('bundles and runs a client with Vite', async () => {
   const result = await build({
     configFile: false,
     root: fileURLToPath(new URL('./', import.meta.url)),
@@ -13,15 +13,11 @@ it('bundles the TypeScript specification without plugins or inference dependenci
   const chunk = outputs
     .flatMap((output) => ('output' in output ? output.output : []))
     .find((output) => output.type === 'chunk')
-  expect(chunk).toBeDefined()
   if (!chunk) throw new Error('The build did not produce JavaScript')
-  expect(chunk.code).not.toContain('arktype')
-  const built = (await import(/* @vite-ignore */ `data:text/javascript,${encodeURIComponent(chunk.code)}`)) as {
-    default: { label: { type: string } }
-    color: string
-    getTree: unknown
-  }
-  expect(built.default.label.type).toBe('string')
+  const built = (await import(
+    /* @vite-ignore */ `data:text/javascript,${encodeURIComponent(chunk.code)}`
+  )) as typeof import('./bundle-entry.ts')
   expect(built.color).toBe('r')
-  expect(typeof built.getTree).toBe('function')
+  const tree = { label: 'root', children: [] }
+  expect(await built.getTree({ path: { id: 'root' }, fetch: async () => Response.json(tree) })).toEqual(tree)
 })

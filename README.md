@@ -25,10 +25,16 @@ Import it to create a client:
 import { Client } from 'openapi-infer'
 import spec from './openapi.js'
 
-const client = new Client(spec, { baseURL: 'https://api.example.com' })
+const client = new Client(spec, {
+  baseURL: 'https://api.example.com',
+  credentials: 'include'
+})
 
 // For the "users" tag and "get_user" operationId:
-const user = await client.users.getUser({ path: { id: '123' } })
+const user = await client.users.getUser({
+  path: { id: '123' },
+  signal: AbortSignal.timeout(10_000)
+})
 
 // Access component schemas in type queries:
 type User = typeof client.types.User
@@ -36,7 +42,32 @@ type User = typeof client.types.User
 
 Methods are grouped by tags and named after camel-cased operation IDs.
 Untagged operations live under `client.api`.
-Calls return response data and accept Axios request options, including headers and cancellation signals.
+Calls return parsed data and accept fetch options such as `headers`, `credentials`, and `signal`.
+Pass a custom `fetch` on the client or an individual call; it works for HTTP and SSE.
+Use `client.setConfig(...)` to update defaults; headers merge across defaults and calls.
 
 Supports local references to schemas, parameters, request bodies, and responses, including recursive models.
 Responses are not validated at runtime. External references are unsupported.
+
+## Response metadata and errors
+
+```ts
+const client = new Client(spec, { responseStyle: 'response' })
+const { data, status, headers } = await client.users.getUser({ path: { id: '123' } })
+const requestId = headers.get('X-Request-ID')
+```
+
+Non-2xx responses throw `HttpError`; network and cancellation errors pass through from fetch.
+
+```ts
+import { HttpError } from 'openapi-infer'
+
+try {
+  await client.users.getUser({ path: { id: '123' } })
+} catch (error) {
+  if (error instanceof HttpError) {
+    console.error(error.response.status, error.response.data) // data is unknown
+  }
+  throw error
+}
+```

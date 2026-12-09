@@ -1,4 +1,5 @@
-/* oxlint-disable eslint/no-await-in-loop -- Stream reads and reconnect attempts run sequentially. */
+import { acceptsStatus, httpError, type RequestConfig } from './http.js'
+
 export interface StreamEvent<T = unknown> {
   data: T
   event?: string
@@ -20,13 +21,9 @@ export interface StreamResult<T = unknown> {
   stream: AsyncGenerator<T, void, unknown>
 }
 
-interface StreamRequest extends StreamOptions {
+interface StreamRequest extends StreamOptions, RequestInit {
   url: string
-  method?: string
-  body?: NonNullable<Parameters<typeof globalThis.fetch>[1]>['body']
-  headers?: ConstructorParameters<typeof Headers>[0]
-  signal?: AbortSignal
-  credentials?: Request['credentials']
+  validateStatus?: RequestConfig['validateStatus']
 }
 
 function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
@@ -47,27 +44,36 @@ function delay(milliseconds: number, signal: AbortSignal): Promise<void> {
 
 /** Streams JSON event data without inserting defaults or validating response models. */
 export function streamEvents(options: StreamRequest): StreamResult {
+  const {
+    url,
+    fetch: fetcher = globalThis.fetch,
+    validateStatus,
+    onSseError,
+    onSseEvent,
+    sseDefaultRetryDelay,
+    sseMaxRetryAttempts,
+    sseMaxRetryDelay,
+    sseSleepFn,
+    ...init
+  } = options
   const stream = async function* (): AsyncGenerator<unknown, void, unknown> {
-    const signal = options.signal ?? new AbortController().signal
-    const aborted = () => signal.aborted
+    const signal = init.signal ?? new AbortController().signal
     let lastId: string | undefined
-    let retry = options.sseDefaultRetryDelay ?? 3000
+    let retry = sseDefaultRetryDelay ?? 3000
     let attempt = 0
-    while (!aborted()) {
+    while (!signal.aborted) {
       attempt++
       try {
-        const headers = new Headers(options.headers)
+        const headers = new Headers(init.headers)
         headers.set('accept', 'text/event-stream')
         if (lastId) headers.set('last-event-id', lastId)
-        const fetcher = options.fetch ?? globalThis.fetch
-        const response = await fetcher(options.url, {
-          method: options.method,
-          body: options.body,
+        const response = await fetcher(url, {
+          ...init,
           headers,
-          signal,
-          credentials: options.credentials
+          signal
         })
-        if (!response.ok) throw new Error(`SSE request failed with HTTP ${response.status}`)
+        if (!acceptsStatus(response, validateStatus))
+          throw await httpError(response, { url, method: init.method ?? 'GET' })
         if (response.headers.get('content-type')?.split(';')[0]?.trim() !== 'text/event-stream')
           throw new Error('SSE response has an invalid content type')
         if (!response.body) throw new Error('SSE response has no body')
@@ -81,7 +87,7 @@ export function streamEvents(options: StreamRequest): StreamResult {
         let data: string[] = []
         let event: string | undefined
         try {
-          while (!aborted()) {
+          while (!signal.aborted) {
             const chunk = await reader.read()
             buffer += chunk.done ? decoder.decode() : decoder.decode(chunk.value, { stream: true })
             let start = 0
@@ -97,11 +103,11 @@ export function streamEvents(options: StreamRequest): StreamResult {
                   const raw = data.join('\n')
                   let value: unknown
                   try {
-                    value = JSON.parse(raw) as unknown
+                    value = JSON.parse(raw)
                   } catch {
                     value = raw
                   }
-                  options.onSseEvent?.({ data: value, event, id: lastId, retry })
+                  onSseEvent?.({ data: value, event, id: lastId, retry })
                   yield value
                 }
                 data = []
@@ -127,11 +133,11 @@ export function streamEvents(options: StreamRequest): StreamResult {
           reader.releaseLock()
         }
       } catch (error) {
-        if (aborted()) return
-        options.onSseError?.(error)
-        if (options.sseMaxRetryAttempts !== undefined && attempt >= options.sseMaxRetryAttempts) return
-        const milliseconds = Math.min(retry * 2 ** (attempt - 1), options.sseMaxRetryDelay ?? 30000)
-        if (options.sseSleepFn) await options.sseSleepFn(milliseconds)
+        if (signal.aborted) return
+        onSseError?.(error)
+        if (sseMaxRetryAttempts !== undefined && attempt >= sseMaxRetryAttempts) return
+        const milliseconds = Math.min(retry * 2 ** (attempt - 1), sseMaxRetryDelay ?? 30000)
+        if (sseSleepFn) await sseSleepFn(milliseconds)
         else await delay(milliseconds, signal)
       }
     }

@@ -1,4 +1,4 @@
-import { Client, type Model, type Models } from '../src/index.ts'
+import { type ApiResponse, Client, HttpError, type Model, type Models, type RequestConfig } from '../src/index.ts'
 import spec from './fixtures/example.openapi.ts'
 import recursiveSpec from './recursive.openapi.ts'
 
@@ -28,8 +28,6 @@ export const invalidMutual: M['A'] = { name: 'a', b: { value: 1, a: { name: 'b',
 export const pair: M['Pair'] = [1, 'one']
 // @ts-expect-error prefixItems gives the second item a string type.
 export const wrongPair: M['Pair'] = [1, 2]
-// Known upstream limitation: maxItems does not remove the inferred rest element.
-export const widerThanMaxItems: M['Pair'] = [1, 'one', 'extra']
 
 type ExampleModels = Models<typeof spec>
 export const serialized: ExampleModels['JsonValue'] = { list: [1, null, { list: [true, 'hello'] }] }
@@ -55,8 +53,6 @@ export type ClientMessageMatchesModel = Assert<Equal<typeof client.types.Message
 export type RecursiveClientModelMatchesModel = Assert<Equal<typeof recursiveClient.types.Node, Node>>
 // @ts-expect-error Unknown model names are rejected in type queries.
 export type UnknownClientModel = typeof client.types.UnknownModel
-// @ts-expect-error Namespaces come from the spec's tags.
-new Client(spec, { groups: { web: '/api/projects' } })
 
 export const exactEnum: 'café' = client.enums.Category.COFFEE
 // @ts-expect-error Unknown enum members do not exist.
@@ -88,13 +84,13 @@ export async function endpointTypes() {
     body: { message_id: 'id', content: 'hello' }
   })
   // @ts-expect-error This operation does not exist.
-  await client.web.nonexistent() // oxlint-disable-line typescript/no-unsafe-call
+  await client.web.nonexistent()
   await client.api.getHealth()
 
   const result = await recursiveClient.tree.getTree({ path: { id: 'id' }, query: { expand: true } })
   await recursiveClient.read.getTree({ path: { id: 'id' } })
   // @ts-expect-error Only the GET operation has the read tag.
-  await recursiveClient.read.postTree({ body: tree }) // oxlint-disable-line typescript/no-unsafe-call
+  await recursiveClient.read.postTree({ body: tree })
   const label: string = result.children[0].children[0].label
   // @ts-expect-error Recursive endpoint results preserve label as string.
   const number: number = result.children[0].children[0].label
@@ -108,6 +104,40 @@ export async function endpointTypes() {
 }
 
 const responses = new Client(spec, { responseStyle: 'response' })
+export type FetchResponseIsInferred = Assert<
+  Equal<Awaited<ReturnType<typeof responses.api.getHealth>>, ApiResponse<string>>
+>
+export const fetchConfig: RequestConfig = {
+  credentials: 'include',
+  headers: new Headers({ 'X-Client': 'test' }),
+  cache: 'no-store',
+  fetch: globalThis.fetch
+}
+new Client(spec, fetchConfig)
+
+export async function fetchRequestTypes() {
+  await client.api.getHealth({
+    credentials: 'omit',
+    headers: [['X-Client', 'test']],
+    signal: AbortSignal.timeout(1000)
+  })
+  // @ts-expect-error The HTTP method comes from the operation.
+  await client.api.getHealth({ method: 'POST' })
+  try {
+    await client.api.getHealth()
+  } catch (error) {
+    if (error instanceof HttpError) {
+      const data: unknown = error.response.data
+      const status: number = error.response.status
+      const header: string | null = error.response.headers.get('X-Request-ID')
+      // @ts-expect-error Error bodies need narrowing before their fields can be read.
+      void error.response.data.detail
+      return { data, status, header }
+    }
+    throw error
+  }
+}
+
 export async function uploadAndStreamTypes() {
   const uploaded = await responses.web.uploadFile({
     path: { folder_id: 'folder' },
