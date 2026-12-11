@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict'
+import axios from 'axios'
+import { Client } from 'openapi-infer'
+import { axiosTransport } from 'openapi-infer/axios'
+import spec from './references.openapi.js'
+
+const http = axios.create({
+  adapter: async (config) => {
+    assert.equal(config.url, '/messages/custom')
+    assert.equal(config.headers.get('x-test'), 'intercepted')
+    assert.equal(config.data, '{"text":"hello"}')
+    return {
+      data: { id: 'custom', text: 'hello' },
+      status: 201,
+      statusText: 'Created',
+      headers: { 'x-response': 'yes' },
+      config
+    }
+  }
+})
+http.interceptors.request.use((config) => {
+  config.headers.set('x-test', 'intercepted')
+  return config
+})
+const client = new Client(spec, { request: axiosTransport(http), responseStyle: 'response' })
+const result = await client.api.postMessage({ path: { id: 'custom' }, body: { text: 'hello' } })
+const message: { id: string; text: string } = result.data
+assert.deepEqual(message, { id: 'custom', text: 'hello' })
+assert.equal(result.headers.get('x-response'), 'yes')

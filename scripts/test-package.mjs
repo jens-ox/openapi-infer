@@ -53,11 +53,34 @@ try {
   const installed = JSON.parse(await readFile(join(consumer, 'node_modules', manifest.name, 'package.json'), 'utf8'))
   assert.equal(installed.name, manifest.name)
   assert.equal(installed.version, manifest.version)
+  await assert.rejects(readFile(join(consumer, 'node_modules/axios/package.json')), { code: 'ENOENT' })
 
   const compiler = join(consumer, 'node_modules/typescript/bin/tsc')
   run(process.execPath, [compiler, '--version'], consumer)
   run(process.execPath, [compiler, '--project', 'tsconfig.json'], consumer)
   run(process.execPath, [join(consumer, 'dist/consumer.js')], consumer)
+  run(
+    process.execPath,
+    [compiler, '--project', 'tsconfig.json', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--noEmit'],
+    consumer
+  )
+  run(
+    'npm',
+    [
+      'install',
+      `axios@${process.env.AXIOS_VERSION || require('axios/package.json').version}`,
+      '--ignore-scripts',
+      '--no-audit',
+      '--no-fund',
+      '--package-lock=false',
+      '--cache',
+      join(temporary, 'npm-cache')
+    ],
+    consumer
+  )
+  await cp(join(consumer, 'axios-consumer.fixture'), join(consumer, 'axios-consumer.ts'))
+  run(process.execPath, [compiler, '--project', 'tsconfig.json'], consumer)
+  run(process.execPath, [join(consumer, 'dist/axios-consumer.js')], consumer)
   run(
     process.execPath,
     [compiler, '--project', 'tsconfig.json', '--module', 'ESNext', '--moduleResolution', 'Bundler', '--noEmit'],

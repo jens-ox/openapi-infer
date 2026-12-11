@@ -221,6 +221,7 @@ class RuntimeClient {
           const {
             baseURL,
             fetch: fetcher = globalThis.fetch,
+            request: requester,
             validateStatus,
             headers,
             ...init
@@ -256,6 +257,10 @@ class RuntimeClient {
               sseMaxRetryDelay,
               sseSleepFn
             })
+          }
+          if (requester) {
+            const response = await requester({ ...requestInit, url, responseMediaTypes: media, validateStatus })
+            return responseStyle === 'response' ? response : response.data
           }
           const response = await fetcher(url, requestInit)
           if (!acceptsStatus(response, validateStatus))

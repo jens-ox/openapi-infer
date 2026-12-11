@@ -6,7 +6,9 @@ export interface RequestConfig extends Omit<RequestInit, 'method' | 'body' | 'he
   baseURL?: string
   headers?: RequestHeaders
   fetch?: typeof globalThis.fetch
-  /** Defaults to accepting HTTP 200–299. */
+  /** Executes ordinary HTTP requests; SSE continues to use fetch. */
+  request?: RequestFn
+  /** Fetch defaults to HTTP 200–299; custom request hooks own status handling. */
   validateStatus?: (status: number) => boolean
 }
 
@@ -16,6 +18,17 @@ export interface ApiResponse<T> {
   statusText: string
   headers: Headers
 }
+
+export interface HttpRequest extends Omit<RequestInit, 'headers'> {
+  url: string
+  method: string
+  headers: Headers
+  responseMediaTypes: readonly string[]
+  validateStatus?: (status: number) => boolean
+}
+
+/** Receives a serialized request. Owns response decoding and HTTP status handling; errors pass through. */
+export type RequestFn = (request: HttpRequest) => Promise<ApiResponse<unknown>>
 
 export class HttpError extends Error {
   constructor(

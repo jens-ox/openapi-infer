@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict'
-import { type ApiResponse, Client, HttpError, type Model, type RequestConfig, type StreamResult } from 'openapi-infer'
+import {
+  type ApiResponse,
+  Client,
+  HttpError,
+  type HttpRequest,
+  type Model,
+  type RequestConfig,
+  type RequestFn,
+  type StreamResult
+} from 'openapi-infer'
 import recursiveSpec from './recursive.openapi.js'
 import spec from './references.openapi.js'
 
@@ -44,6 +53,18 @@ export type EnumIsLiteral = Assert<Equal<typeof recursive.enums.Color.RED, 'r'>>
 type Tree = typeof recursive.types.Node
 export const tree: Tree = { label: 'root', children: [{ label: 'leaf', children: [] }] }
 export type RecursiveModelIsInferred = Assert<Equal<Tree['children'][number]['label'], string>>
+
+export type RequestContractIsExported = Assert<Equal<Parameters<RequestFn>[0], HttpRequest>>
+const request: RequestFn = async ({ url, method, body: serialized }) => {
+  assert.equal(url, '/messages/custom')
+  assert.equal(method, 'POST')
+  assert.equal(serialized, '{"text":"hello"}')
+  return { data, status: 201, statusText: 'Created', headers: new Headers() }
+}
+const custom = new Client(spec, { request })
+const customData = await custom.api.postMessage({ path: { id: 'custom' }, body })
+assert.deepEqual(customData, data)
+export type CustomResponseIsInferred = Assert<Equal<typeof customData, typeof data>>
 
 // These calls are checked by the consumer's compiler, but never executed.
 function invalidUsage() {
